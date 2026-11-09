@@ -1,2 +1,10 @@
 .claude/
 SoccerNetData/
+.venv/
+third_party/
+outputs/
+__pycache__/
+*.pt
+*.pth
+.pytest_cache/
+*.egg-info/
