@@ -16,6 +16,19 @@ def resolve_team_affiliation(records: list[FrameRecord], frame_image_loader) -> 
     frame_image_loader(frame_id) -> BGR image for that frame, read lazily as needed.
     Returns new records with role/team resolved for person tracks; ball records pass through.
     """
+    track_features, track_mean_x = compute_track_features(records, frame_image_loader)
+    role_team = assign_roles_and_teams(track_features, track_mean_x)
+    return apply_role_team(records, role_team)
+
+
+def compute_track_features(
+    records: list[FrameRecord], frame_image_loader
+) -> tuple[dict[int, np.ndarray], dict[int, float]]:
+    """Per-track pooled color feature + mean on-screen x, for every "person" track.
+
+    Exposed separately from resolve_team_affiliation so a cross-clip caller (see
+    gsr.team.group_reconcile) can inspect a sequence's own color clusters before/instead
+    of committing to this sequence's own (possibly noisy) left/right naming decision."""
     by_track: dict[int, list[FrameRecord]] = {}
     for r in records:
         if r.role == "person":
@@ -38,8 +51,12 @@ def resolve_team_affiliation(records: list[FrameRecord], frame_image_loader) -> 
         track_features[track_id] = hsv_feature(crops)
         track_mean_x[track_id] = float(np.mean([r.x_img for r in track_records]))
 
-    role_team = assign_roles_and_teams(track_features, track_mean_x)
+    return track_features, track_mean_x
 
+
+def apply_role_team(records: list[FrameRecord], role_team: dict[int, tuple[str, str | None]]) -> list[FrameRecord]:
+    """Maps a resolved {track_id: (role, team)} dict back onto a record list; ball
+    records (absent from role_team) pass through unchanged."""
     resolved = []
     for r in records:
         if r.role != "person":
