@@ -19,6 +19,14 @@ def masked_mse_loss(pred: torch.Tensor, target: torch.Tensor, mask: torch.Tensor
     return masked.sum() / denom
 
 
+def visibility_bce_loss(logits: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+    """Unlike masked_mse_loss, every channel contributes here -- mask (B, K) IS
+    the label (1 = keypoint visible this frame, 0 = not), not a filter over
+    which channels count. This is the signal the heatmap loss structurally
+    can't provide (see heatmap_model.py's visibility_head docstring)."""
+    return torch.nn.functional.binary_cross_entropy_with_logits(logits, mask)
+
+
 def train(sequence_dirs: list[str], epochs: int, batch_size: int, lr: float, device: str, checkpoint_path: str):
     dataset = PitchKeypointDataset(sequence_dirs, sample_fps=2.0)
     loader = DataLoader(dataset, batch_size=batch_size, shuffle=True, num_workers=2)
@@ -31,8 +39,13 @@ def train(sequence_dirs: list[str], epochs: int, batch_size: int, lr: float, dev
         total_loss = 0.0
         for images, targets, masks in loader:
             images, targets, masks = images.to(device), targets.to(device), masks.to(device)
-            preds = model(images)
-            loss = masked_mse_loss(preds, targets, masks)
+            heatmap_preds, visibility_logits = model(images)
+            # Unweighted sum: no time for a tuning sweep before this run, and the
+            # two losses are already on roughly comparable scales (masked MSE
+            # against small Gaussian-blob targets vs. BCE on a near-separable
+            # binary signal). If logs show one term stalling while the other
+            # keeps improving, that's the sign to add a weight.
+            loss = masked_mse_loss(heatmap_preds, targets, masks) + visibility_bce_loss(visibility_logits, masks)
 
             optimizer.zero_grad()
             loss.backward()

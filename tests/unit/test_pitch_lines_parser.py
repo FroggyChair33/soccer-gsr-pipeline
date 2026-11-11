@@ -1,6 +1,15 @@
-from gsr.ingest.gamestate_parser import parse_pitch_lines, parse_image_sizes
+from gsr.ingest.gamestate_parser import _load_labels, parse_pitch_lines, parse_image_sizes
 
 SEQ_PATH = "SoccerNetData/SoccerNet/SN-GSR-2025/valid/SNGS-033/Labels-GameState.json"
+
+
+def test_parsing_the_same_file_twice_reuses_the_cached_parse():
+    _load_labels.cache_clear()
+
+    parse_pitch_lines(SEQ_PATH)
+    parse_image_sizes(SEQ_PATH)
+
+    assert _load_labels.cache_info().hits >= 1
 
 
 def test_parses_named_lines_for_a_known_frame():

@@ -4,6 +4,7 @@ writes sn-trackeval-schema predictions for both calibration ablation arms
 (GT line annotations vs the trained keypoint model), and prints the final
 GS-HOTA / component-metric results table.
 """
+import argparse
 import sys
 import time
 from collections import defaultdict
@@ -28,9 +29,7 @@ from gsr.reconstruct.writer import write_predictions
 from gsr.team.evaluate import team_accuracy_counts
 
 DATASET_ROOT = ROOT / "SoccerNetData" / "SoccerNet" / "SN-GSR-2025"
-OUT_ROOT = ROOT / "outputs" / "full_eval"
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-CHECKPOINT = ROOT / "outputs" / "calibration" / "keypoint_model_full.pt"
 
 ESTIMATED_TRACKER = "gsr_estimated"
 GT_CALIB_TRACKER = "gsr_gt_calib"
@@ -43,6 +42,13 @@ PUBLISHED_BASELINE_TEST_GS_HOTA = 0.2226
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--checkpoint", default=str(ROOT / "outputs" / "calibration" / "keypoint_model_full.pt"))
+    parser.add_argument("--out-root", default=str(ROOT / "outputs" / "full_eval"))
+    args = parser.parse_args()
+    checkpoint = Path(args.checkpoint)
+    out_root = Path(args.out_root)
+
     seqs = sorted(p.name for p in (DATASET_ROOT / "valid").iterdir() if p.name.startswith("SNGS"))
     print(f"{len(seqs)} validation sequences", flush=True)
 
@@ -57,12 +63,12 @@ def main():
 
     detector = YoloDetector()
     model = KeypointHeatmapModel(pretrained=False)
-    model.load_state_dict(torch.load(CHECKPOINT, map_location=DEVICE))
+    model.load_state_dict(torch.load(checkpoint, map_location=DEVICE))
     model.to(DEVICE)
     model.eval()
 
-    est_dir = OUT_ROOT / "SoccerNetGS-valid" / ESTIMATED_TRACKER / "data"
-    gt_dir = OUT_ROOT / "SoccerNetGS-valid" / GT_CALIB_TRACKER / "data"
+    est_dir = out_root / "SoccerNetGS-valid" / ESTIMATED_TRACKER / "data"
+    gt_dir = out_root / "SoccerNetGS-valid" / GT_CALIB_TRACKER / "data"
     est_dir.mkdir(parents=True, exist_ok=True)
     gt_dir.mkdir(parents=True, exist_ok=True)
 
@@ -112,19 +118,19 @@ def main():
     print(f"Team accuracy (full valid split): {acc * 100:.1f}% over {team_total} matched detections")
 
     image_hota = run_gs_hota(
-        gt_folder=str(DATASET_ROOT), trackers_folder=str(OUT_ROOT), tracker_name=ESTIMATED_TRACKER,
+        gt_folder=str(DATASET_ROOT), trackers_folder=str(out_root), tracker_name=ESTIMATED_TRACKER,
         split="valid", seqs=seqs, eval_space="image", use_roles=False, use_teams=False,
     )
     print(f"Tracking-only image-space HOTA (full valid split): {np.mean(image_hota['HOTA']):.4f}")
 
     gs_hota_est = run_gs_hota(
-        gt_folder=str(DATASET_ROOT), trackers_folder=str(OUT_ROOT), tracker_name=ESTIMATED_TRACKER,
+        gt_folder=str(DATASET_ROOT), trackers_folder=str(out_root), tracker_name=ESTIMATED_TRACKER,
         split="valid", seqs=seqs, eval_space="pitch",
     )
     print(f"GS-HOTA, estimated calibration (full valid split): {np.mean(gs_hota_est['HOTA']):.4f}")
 
     gs_hota_gt = run_gs_hota(
-        gt_folder=str(DATASET_ROOT), trackers_folder=str(OUT_ROOT), tracker_name=GT_CALIB_TRACKER,
+        gt_folder=str(DATASET_ROOT), trackers_folder=str(out_root), tracker_name=GT_CALIB_TRACKER,
         split="valid", seqs=seqs, eval_space="pitch",
     )
     print(f"GS-HOTA, GT calibration ablation (full valid split): {np.mean(gs_hota_gt['HOTA']):.4f}")
