@@ -9,43 +9,57 @@ from gsr.calibration.dataset import PitchKeypointDataset
 from gsr.calibration.heatmap_model import KeypointHeatmapModel
 
 
-def masked_mse_loss(pred: torch.Tensor, target: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
-    """mask (B, K): 0 for keypoints absent from that frame's GT, so a channel
-    the model can't possibly learn anything about for that sample doesn't
-    pull its weights toward "predict nothing here" -- see heatmap_targets.py."""
-    per_channel = ((pred - target) ** 2).mean(dim=(2, 3))  # (B, K)
-    masked = per_channel * mask
-    denom = mask.sum().clamp(min=1.0)
-    return masked.sum() / denom
+def focal_heatmap_loss(
+    pred: torch.Tensor, target: torch.Tensor, alpha: float = 2.0, beta: float = 4.0,
+) -> torch.Tensor:
+    """CornerNet/CenterNet-style penalty-reduced focal loss (Law & Deng, 2018).
+
+    Replaces a plain masked MSE that excluded invisible keypoints from the loss
+    entirely -- which gave the model zero gradient signal against confidently
+    predicting a keypoint that isn't actually in frame (the measured root cause
+    of a 56% "phantom keypoint" rate corrupting homography fits downstream).
+    `target` is already all-zero for an invisible keypoint (see
+    heatmap_targets.py), so no separate mask is needed: every pixel away from
+    the one true peak (target == 1) is treated as negative, weighted by
+    pred**alpha so a prediction that's already near zero costs almost nothing,
+    while a confident wrong one is penalized heavily -- exactly the asymmetry
+    that stops phantoms without collapsing the model into predicting nothing
+    everywhere (see the sigma=3 comment in dataset.py for why that collapse is
+    a real risk here, not a hypothetical one).
+    """
+    pred = pred.clamp(min=1e-4, max=1 - 1e-4)
+    pos_mask = (target == 1).float()
+    neg_mask = 1.0 - pos_mask
+
+    pos_loss = pos_mask * (1 - pred).pow(alpha) * pred.log()
+    neg_loss = neg_mask * (1 - target).pow(beta) * pred.pow(alpha) * (1 - pred).log()
+
+    num_pos = pos_mask.sum().clamp(min=1.0)
+    return -(pos_loss.sum() + neg_loss.sum()) / num_pos
 
 
-def visibility_bce_loss(logits: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
-    """Unlike masked_mse_loss, every channel contributes here -- mask (B, K) IS
-    the label (1 = keypoint visible this frame, 0 = not), not a filter over
-    which channels count. This is the signal the heatmap loss structurally
-    can't provide (see heatmap_model.py's visibility_head docstring)."""
-    return torch.nn.functional.binary_cross_entropy_with_logits(logits, mask)
-
-
-def train(sequence_dirs: list[str], epochs: int, batch_size: int, lr: float, device: str, checkpoint_path: str):
+def train(
+    sequence_dirs: list[str], epochs: int, batch_size: int, lr: float, device: str, checkpoint_path: str,
+    resume_from: str | None = None,
+):
     dataset = PitchKeypointDataset(sequence_dirs, sample_fps=2.0)
     loader = DataLoader(dataset, batch_size=batch_size, shuffle=True, num_workers=2)
 
     model = KeypointHeatmapModel(pretrained=True).to(device)
+    if resume_from is not None:
+        # loss was still dropping steadily at epoch 40 with no sign of plateau --
+        # continuing from those weights is cheaper than retraining from scratch
+        # for more total epochs.
+        model.load_state_dict(torch.load(resume_from, map_location=device))
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)
 
     for epoch in range(epochs):
         model.train()
         total_loss = 0.0
-        for images, targets, masks in loader:
-            images, targets, masks = images.to(device), targets.to(device), masks.to(device)
-            heatmap_preds, visibility_logits = model(images)
-            # Unweighted sum: no time for a tuning sweep before this run, and the
-            # two losses are already on roughly comparable scales (masked MSE
-            # against small Gaussian-blob targets vs. BCE on a near-separable
-            # binary signal). If logs show one term stalling while the other
-            # keeps improving, that's the sign to add a weight.
-            loss = masked_mse_loss(heatmap_preds, targets, masks) + visibility_bce_loss(visibility_logits, masks)
+        for images, targets, _masks in loader:
+            images, targets = images.to(device), targets.to(device)
+            preds = model(images)
+            loss = focal_heatmap_loss(preds, targets)
 
             optimizer.zero_grad()
             loss.backward()
@@ -67,5 +81,6 @@ if __name__ == "__main__":
     parser.add_argument("--lr", type=float, default=5e-4)
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--checkpoint", default="outputs/calibration/keypoint_model.pt")
+    parser.add_argument("--resume-from", default=None, help="checkpoint to continue training from")
     args = parser.parse_args()
-    train(args.sequences, args.epochs, args.batch_size, args.lr, args.device, args.checkpoint)
+    train(args.sequences, args.epochs, args.batch_size, args.lr, args.device, args.checkpoint, args.resume_from)

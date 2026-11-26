@@ -20,8 +20,22 @@ class SequenceTracker:
     must never share a track-ID space.
     """
 
-    def __init__(self):
-        self._tracker = ByteTrackTracker()
+    def __init__(self, track_activation_threshold: float = 0.1, high_conf_det_threshold: float = 0.1):
+        # ByteTrack only ever spawns a NEW track from a detection whose confidence clears
+        # high_conf_det_threshold (confirmed directly in the trackers library source: a
+        # detection below it can only extend an existing track, never create one); a
+        # detection below track_activation_threshold can't even do that. The stock defaults
+        # (0.6 / 0.7) sit well above the detector's own conf=0.1 floor (see
+        # yolo_detector.py, deliberately lowered for recall) -- confirmed directly: a
+        # detection at conf=0.15 never confirms a track at all under the defaults, no
+        # matter how many consecutive frames it appears in. Since the detector already
+        # pre-filters to conf>=0.1, there's no lower band left for ByteTrack's low-
+        # confidence stage to apply to anyway -- matching both thresholds to that same
+        # floor lets every detection the detector emits actually form a track.
+        self._tracker = ByteTrackTracker(
+            track_activation_threshold=track_activation_threshold,
+            high_conf_det_threshold=high_conf_det_threshold,
+        )
 
     def update(self, frame_id: str, detections: list[Detection], role: str) -> list[FrameRecord]:
         if detections:

@@ -23,7 +23,7 @@ class Detection:
 
 
 class YoloDetector:
-    def __init__(self, weights="yolo11m.pt", conf=0.1):
+    def __init__(self, weights="yolo11l.pt", conf=0.1):
         # conf=0.1 (lower than ultralytics' 0.25 default) trades precision for recall,
         # matching this stage's target metric (recall on visible outfield players).
         self.model = YOLO(weights)

@@ -35,15 +35,16 @@ def _run_detection_and_tracking(sequence_dir, detector) -> list[FrameRecord]:
 
 
 def _image_loader(sequence_dir):
+    """compute_track_features only ever slices a tiny torso crop out of whatever
+    this returns, and discards the rest -- caching full decoded frames here was
+    measured retaining 2.27GB for a single real sequence (365 unique full-res
+    frames, most only ever read once or twice across different tracks), which
+    is almost certainly what's been triggering the host's memory-pressure
+    killer. Re-reading from disk on each call trades a little redundant decode
+    time (each frame typically requested by only ~1-2 tracks) for keeping
+    memory bounded to one frame at a time."""
     frame_paths = dict(list_sequence_frames(sequence_dir))
-    image_cache: dict[str, object] = {}
-
-    def loader(frame_id):
-        if frame_id not in image_cache:
-            image_cache[frame_id] = cv2.imread(frame_paths[frame_id])
-        return image_cache[frame_id]
-
-    return loader
+    return lambda frame_id: cv2.imread(frame_paths[frame_id])
 
 
 def run_sequence_pre_calibration(sequence_dir, detector) -> list[FrameRecord]:

@@ -37,23 +37,9 @@ class KeypointHeatmapModel(nn.Module):
         self.deconv = nn.Sequential(*layers)
         self.head = nn.Conv2d(_DECONV_CHANNELS, num_keypoints, kernel_size=1)
 
-        # The heatmap-regression loss is masked to skip channels absent from a
-        # frame's GT (see heatmap_targets.py) so training never penalizes the
-        # model for guessing wrong on a keypoint that isn't there -- but that
-        # same masking means it's never penalized for guessing CONFIDENTLY
-        # either, since those frames contribute zero gradient to that channel.
-        # Verified directly on real predictions: "phantom" peaks for off-screen
-        # keypoints come out just as sharp and nearly as confident as genuine
-        # ones, and RANSAC can't tell them apart. This head is trained on the
-        # opposite signal -- explicit presence/absence, every channel, every
-        # frame -- so it has an actual incentive to learn the difference.
-        self.visibility_pool = nn.AdaptiveAvgPool2d(1)
-        self.visibility_head = nn.Linear(_DECONV_CHANNELS, num_keypoints)
-
     def forward(self, x):
         features = self.backbone(x)
-        deconv_features = self.deconv(features)
-        heatmaps = self.head(deconv_features)
-        pooled = self.visibility_pool(deconv_features).flatten(1)
-        visibility_logits = self.visibility_head(pooled)
-        return heatmaps, visibility_logits
+        # Sigmoid bounds the output to a real [0,1] probability -- needed by the
+        # focal heatmap loss (train_keypoints.py), which takes log(pred) and
+        # log(1-pred) directly.
+        return self.head(self.deconv(features)).sigmoid()

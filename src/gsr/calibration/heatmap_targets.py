@@ -22,7 +22,16 @@ def make_heatmap_targets(
         cx, cy = x_img * scale_x, y_img * scale_y
         if not (0 <= cx < out_w and 0 <= cy < out_h):
             continue
-        heatmaps[kp_id] = np.exp(-((xs - cx) ** 2 + (ys - cy) ** 2) / (2 * sigma ** 2))
+        # Round to the nearest output pixel before splatting the Gaussian, so
+        # that pixel's value is exactly exp(0) == 1.0 regardless of the
+        # keypoint's sub-pixel offset. A focal/CornerNet-style loss identifies
+        # its "positive" pixel by an exact target == 1 check -- without the
+        # rounding, a continuous (cx, cy) almost never lands exactly on a
+        # pixel center, so that check never matches on real data and the
+        # model gets zero positive-gradient signal (confirmed: this collapsed
+        # a real training run to predicting near-zero everywhere).
+        px, py = round(cx), round(cy)
+        heatmaps[kp_id] = np.exp(-((xs - px) ** 2 + (ys - py) ** 2) / (2 * sigma ** 2))
         mask[kp_id] = 1.0
 
     return heatmaps, mask

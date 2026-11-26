@@ -27,6 +27,10 @@ def hsv_feature(crops: list[np.ndarray]) -> np.ndarray:
     Hue is circular (red sits at both 0 and 179 in OpenCV's scale), so it's represented as
     [cos(hue), sin(hue)] rather than averaged directly -- a plain mean of hues straddling the
     wraparound point would land on the wrong color entirely (e.g. red+red averaging to green).
+
+    Includes brightness (value) alongside hue/saturation: two kits can share hue and
+    saturation almost exactly and still be visibly different (navy vs black) -- dropping
+    that signal entirely left no way to tell them apart.
     """
     pixels = np.concatenate([c.reshape(-1, 3) for c in crops if c.size > 0], axis=0)
     hsv = cv2.cvtColor(pixels.reshape(1, -1, 3), cv2.COLOR_BGR2HSV).reshape(-1, 3)
@@ -37,4 +41,7 @@ def hsv_feature(crops: list[np.ndarray]) -> np.ndarray:
 
     hue_rad = hsv[:, 0].astype(float) / 180.0 * 2 * np.pi
     saturation = hsv[:, 1].astype(float) / 255.0
-    return np.array([np.mean(np.cos(hue_rad)), np.mean(np.sin(hue_rad)), np.mean(saturation)])
+    value = hsv[:, 2].astype(float) / 255.0
+    return np.array([
+        np.mean(np.cos(hue_rad)), np.mean(np.sin(hue_rad)), np.mean(saturation), np.mean(value),
+    ])

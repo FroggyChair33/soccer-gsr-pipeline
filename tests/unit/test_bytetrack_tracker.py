@@ -23,6 +23,21 @@ def test_track_id_persists_across_a_short_detection_gap():
     assert len(set(box_b_ids)) == 1  # same track_id before and after the gap
 
 
+def test_low_confidence_detections_can_still_confirm_a_track():
+    # The detector is deliberately run at conf=0.1 (see yolo_detector.py) to favor
+    # recall -- but ByteTrackTracker's stock defaults (track_activation_threshold=0.7,
+    # high_conf_det_threshold=0.6) sit well above that floor, so most of those
+    # low-confidence-but-real detections could never start, or even extend, a track at
+    # all. A track must still get confirmed from detections at that same low confidence.
+    tracker = SequenceTracker()
+    confirmed = []
+    for i in range(3):
+        records = tracker.update(f"f{i}", [_det(f"f{i}", x=10 + i * 5, y=10, conf=0.15)], role="person")
+        confirmed.extend(records)
+
+    assert len(confirmed) >= 2
+
+
 def test_records_carry_no_pitch_coordinates_yet():
     tracker = SequenceTracker()
     tracker.update("f0", [_det("f0", x=10, y=10)], role="person")
